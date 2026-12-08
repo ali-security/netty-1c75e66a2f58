@@ -18,7 +18,6 @@ package io.netty.handler.codec.http;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
-import io.netty.handler.codec.DecoderException;
 import io.netty.util.CharsetUtil;
 import io.netty.util.ReferenceCountUtil;
 import org.junit.jupiter.api.Test;
@@ -192,7 +191,7 @@ public class HttpServerCodecTest {
 
         HttpRequest request = ch.readInbound();
         assertTrue(request.decoderResult().isFailure());
-        assertThat(request.decoderResult().cause()).isInstanceOf(DecoderException.class);
+        assertThat(request.decoderResult().cause()).isInstanceOf(ContentLengthNotAllowedException.class);
         assertFalse(ch.finishAndReleaseAll());
     }
 
