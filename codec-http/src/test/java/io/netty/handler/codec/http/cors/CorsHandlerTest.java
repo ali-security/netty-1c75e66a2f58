@@ -23,6 +23,7 @@ import io.netty.handler.codec.http.DefaultFullHttpRequest;
 import io.netty.handler.codec.http.DefaultFullHttpResponse;
 import io.netty.handler.codec.http.DefaultLastHttpContent;
 import io.netty.handler.codec.http.FullHttpRequest;
+import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.DefaultHttpHeadersFactory;
 import io.netty.handler.codec.http.DefaultHttpContent;
 import io.netty.handler.codec.http.HttpContent;
@@ -707,6 +708,66 @@ public class CorsHandlerTest {
         assertTrue(ReferenceCountUtil.release(response));
     }
 
+    @Test
+    public void varyHeaderIsAppendedWhenCombiningHeaders() {
+        final List<String> varyHeaders = varyHeaders(forAnyOrigin().allowCredentials().build(),
+                "http://localhost:7777", true, ACCEPT_ENCODING);
+        assertThat(varyHeaders).contains(ACCEPT_ENCODING.toString(), ORIGIN.toString());
+    }
+
+    @Test
+    public void varyHeaderIsAppendedWithoutCombiningHeaders() {
+        final List<String> varyHeaders = varyHeaders(forAnyOrigin().allowCredentials().build(),
+                "http://localhost:7777", false, ACCEPT_ENCODING);
+        assertThat(varyHeaders).contains(ACCEPT_ENCODING.toString(), ORIGIN.toString());
+    }
+
+    @Test
+    public void varyHeaderKeepsUserSpecificValuesForConfiguredOrigin() {
+        final List<String> varyHeaders = varyHeaders(forOrigin("http://localhost:8888").build(),
+                "http://localhost:8888", false, AUTHORIZATION, COOKIE);
+        assertThat(varyHeaders).contains(AUTHORIZATION.toString(), COOKIE.toString(), ORIGIN.toString());
+    }
+
+    @Test
+    public void varyHeaderIsNotDuplicatedWhenCombiningHeaders() {
+        final List<String> varyHeaders = varyHeaders(forAnyOrigin().allowCredentials().build(),
+                "http://localhost:7777", true, "Origin");
+        assertThat(varyHeaders).containsExactly("Origin");
+    }
+
+    @Test
+    public void varyHeaderIsNotDuplicatedWithoutCombiningHeaders() {
+        final List<String> varyHeaders = varyHeaders(forAnyOrigin().allowCredentials().build(),
+                "http://localhost:7777", false, "Origin");
+        assertThat(varyHeaders).containsExactly("Origin");
+    }
+
+    @Test
+    public void varyHeaderIsSetWhenAbsent() {
+        final List<String> varyHeaders = varyHeaders(forAnyOrigin().allowCredentials().build(),
+                "http://localhost:7777", true);
+        assertThat(varyHeaders).containsExactly(ORIGIN.toString());
+    }
+
+    private static List<String> varyHeaders(final CorsConfig config,
+                                            final String origin,
+                                            final boolean combiningHeaders,
+                                            final CharSequence... presetVaryValues) {
+        final EmbeddedChannel channel = new EmbeddedChannel(new CorsHandler(config),
+                new VaryPresettingHandler(combiningHeaders, presetVaryValues));
+        final FullHttpRequest httpRequest = createHttpRequest(GET);
+        httpRequest.headers().set(ORIGIN, origin);
+        assertFalse(channel.writeInbound(httpRequest));
+
+        final FullHttpResponse response = channel.readOutbound();
+        assertNotNull(response);
+        final List<String> varyHeaders = response.headers().getAll(VARY);
+        assertTrue(response.release());
+        assertFalse(channel.finish());
+        return varyHeaders;
+    }
+
     private static HttpResponse simpleRequest(final CorsConfig config, final String origin) {
         return simpleRequest(config, origin, null);
     }
@@ -776,6 +837,31 @@ public class CorsHandlerTest {
             ctx.writeAndFlush(new DefaultFullHttpResponse(HTTP_1_1, OK, Unpooled.buffer(0),
                     DefaultHttpHeadersFactory.headersFactory().withCombiningHeaders(true),
                     DefaultHttpHeadersFactory.trailersFactory().withCombiningHeaders(true)));
+        }
+    }
+
+    /**
+     * Responds with a {@link FullHttpResponse} that already carries the {@code Vary} values the
+     * application itself cares about, so that the CORS handling of {@code Vary} can be verified.
+     */
+    private static class VaryPresettingHandler extends SimpleChannelInboundHandler<Object> {
+        private final boolean combiningHeaders;
+        private final CharSequence[] varyValues;
+
+        VaryPresettingHandler(boolean combiningHeaders, CharSequence... varyValues) {
+            this.combiningHeaders = combiningHeaders;
+            this.varyValues = varyValues;
+        }
+
+        @Override
+        public void channelRead0(ChannelHandlerContext ctx, Object msg) throws Exception {
+            final FullHttpResponse response = new DefaultFullHttpResponse(HTTP_1_1, OK, Unpooled.buffer(0),
+                    DefaultHttpHeadersFactory.headersFactory().withCombiningHeaders(combiningHeaders),
+                    DefaultHttpHeadersFactory.trailersFactory().withCombiningHeaders(combiningHeaders));
+            for (CharSequence varyValue : varyValues) {
+                response.headers().add(VARY, varyValue);
+            }
+            ctx.writeAndFlush(response);
         }
     }
 
